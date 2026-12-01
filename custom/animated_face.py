@@ -10,13 +10,17 @@
 #   .venv/bin/python custom/animated_face.py --preview out.gif # render 3 s with fake load, screen untouched
 
 import argparse
+import signal
 import sys
+import threading
 import time
+from collections import deque
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
+import psutil
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from custom.assets import RING_FRAMES, SIZE, load_assets
@@ -25,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FONT_BOLD = str(ROOT / "res/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf")
 FONT_REG = str(ROOT / "res/fonts/jetbrains-mono/JetBrainsMono-Medium.ttf")
 
-SAMPLE_PERIOD = 0.5  # seconds between samples (= one new bar)
+SAMPLE_PERIOD = 0.5  # seconds between sensor samples (= one new bar)
 N_BARS = 26
 BAR_W, BAR_GAP, BAR_H = 5, 2, 48
 ROWS = [("CPU", 160), ("GPU", 240), ("RAM", 320)]  # label, centre y
@@ -146,6 +150,47 @@ class Face:
         return np.clip(frame, 0, 255).astype(np.uint8)
 
 
+class Sampler(threading.Thread):
+    """Samples CPU / GPU / RAM every SAMPLE_PERIOD seconds into fixed-length histories."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.lock = threading.Lock()
+        self.hist = [deque(maxlen=N_BARS) for _ in ROWS]
+        self.version = 0
+        self.stop_evt = threading.Event()
+        try:
+            import GPUtil
+            self.gputil = GPUtil
+        except Exception:
+            self.gputil = None
+        psutil.cpu_percent(interval=None)
+
+    def _gpu(self):
+        if self.gputil is None:
+            return 0.0
+        try:
+            gpus = self.gputil.getGPUs()
+            return float(np.mean([g.load for g in gpus])) * 100 if gpus else 0.0
+        except Exception:
+            return 0.0
+
+    def run(self):
+        nxt = time.monotonic()
+        while not self.stop_evt.is_set():
+            vals = (psutil.cpu_percent(interval=None), self._gpu(), psutil.virtual_memory().percent)
+            with self.lock:
+                for h, v in zip(self.hist, vals):
+                    h.append(v)
+                self.version += 1
+            nxt += SAMPLE_PERIOD
+            self.stop_evt.wait(max(0, nxt - time.monotonic()))
+
+    def snapshot(self):
+        with self.lock:
+            return [list(h) for h in self.hist], self.version
+
+
 def fake_histories(t: float):
     """Deterministic fake load for --preview: histories as of time t (sample every SAMPLE_PERIOD)."""
     n = int(t / SAMPLE_PERIOD) + 1
@@ -174,6 +219,82 @@ def preview(path: str, fps: int, seconds: float, ring_step: int, png: str = None
         print(f"wrote {png}")
 
 
+def run_screen(fps: int, ring_step: int):
+    from library import config
+    from library.lcd.lcd_comm import Orientation
+    from library.lcd.lcd_comm_rev_c import LcdCommRevC
+    from library.log import logger
+    from custom.rev_c_push import diff_segments, send_segments, to_native
+
+    cfg = config.CONFIG_DATA
+    disp = cfg["display"]
+    reverse = disp.get("DISPLAY_REVERSE", False)
+    # Orientation: the driver rotates upright frames itself for the chosen orientation (same as theme 26: portrait
+    # + DISPLAY_REVERSE -> REVERSE_PORTRAIT). Partial updates are built here from the same rotation, so the frame
+    # is rotated exactly once, by to_native(), and never by the face code.
+    orientation = Orientation.REVERSE_PORTRAIT if reverse else Orientation.PORTRAIT
+
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+
+    lcd = LcdCommRevC(com_port=cfg["config"]["COM_PORT"], display_width=SIZE, display_height=SIZE)
+    if disp.get("RESET_ON_STARTUP", True):
+        lcd.Reset()
+    lcd.InitializeComm()
+    lcd.ScreenOn()
+    lcd.SetBrightness(disp["BRIGHTNESS"])
+    lcd.SetOrientation(orientation)
+
+    face = Face()
+    sampler = Sampler()
+    sampler.start()
+    time.sleep(0.2)
+
+    def make_frame(t, idx):
+        hist, ver = sampler.snapshot()
+        return face.render(t, idx, hist, ver)
+
+    start = time.monotonic()
+    frame = make_frame(0.0, 0)
+    lcd.DisplayPILImage(Image.fromarray(frame))  # first frame: full push (also sets the diff reference)
+    prev = to_native(frame, orientation)
+
+    period = 1.0 / fps
+    next_tick = time.monotonic() + period
+    n_sent = skipped = 0
+    stats_t = time.monotonic()
+    try:
+        while not stop.is_set():
+            now = time.monotonic()
+            if now > next_tick + period:  # fell behind: skip frames instead of drifting
+                missed = int((now - next_tick) / period)
+                skipped += missed
+                next_tick += missed * period
+            wait = next_tick - time.monotonic()
+            if wait > 0 and stop.wait(wait):
+                break
+            next_tick += period
+            t = time.monotonic() - start
+            frame = make_frame(t, int(t * fps) * ring_step)
+            native = to_native(frame, orientation)
+            segs = diff_segments(prev, native)
+            if sum(e - s for _, s, e in segs) > 150_000:
+                lcd.DisplayPILImage(Image.fromarray(frame))
+            else:
+                send_segments(lcd, native, segs)
+            prev = native
+            n_sent += 1
+            if time.monotonic() - stats_t > 60:
+                logger.debug(f"animated_face: {n_sent / (time.monotonic() - stats_t):.1f} fps sent, "
+                             f"{skipped} frames skipped")
+                n_sent = skipped = 0
+                stats_t = time.monotonic()
+    finally:
+        sampler.stop_evt.set()
+        lcd.closeSerial()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--preview", metavar="OUT.gif", help="render a 3 s GIF with fake load instead of using the screen")
@@ -185,7 +306,7 @@ def main():
     if args.preview:
         preview(args.preview, args.fps, args.seconds, args.ring_step, args.png)
     else:
-        ap.error("live screen output is not implemented yet: use --preview")
+        run_screen(args.fps, args.ring_step)
 
 
 if __name__ == "__main__":

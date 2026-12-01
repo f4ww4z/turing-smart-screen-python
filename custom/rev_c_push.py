@@ -32,7 +32,8 @@ def to_native(frame: np.ndarray, orientation: Orientation) -> np.ndarray:
 
 def diff_segments(prev: np.ndarray, cur: np.ndarray, min_gap: int = 8):
     """Return [(row, x_start, x_end)] runs of changed pixels in native frames; runs closer than min_gap are merged."""
-    changed = np.any(prev != cur, axis=2)
+    d = prev != cur
+    changed = d[..., 0] | d[..., 1] | d[..., 2]
     segs = []
     for y in np.flatnonzero(changed.any(axis=1)):
         xs = np.flatnonzero(changed[y])
