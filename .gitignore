@@ -142,3 +142,6 @@ tmp
 
 version.txt
 external/LibreHardwareMonitor/LibreHardwareMonitorLib.sys
+
+# animated face generated assets
+custom/cache/
