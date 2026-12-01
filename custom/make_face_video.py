@@ -29,7 +29,7 @@ FPS = 30
 LOOP_FRAMES = 240
 VIDEO_VERSION = 1
 N_SPARKLES = 40
-CRF = 19
+CRF = 25  # the device storage under /root/video/ holds only ~1.2 MB: bigger uploads are silently truncated
 
 
 class LoopSparkles:
