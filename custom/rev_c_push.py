@@ -12,7 +12,7 @@ import numpy as np
 
 from library.lcd.lcd_comm import Orientation
 from library.lcd.lcd_comm_rev_c import Command, Count, LcdCommRevC
-from library.lcd.serialize import chunked
+from custom.rev_c_framing import frame_update
 
 # Orientation -> number of 90-degree counter-clockwise turns the library applies to an upright frame
 # (see LcdCommRevC._generate_full_image / _generate_update_image for non-8" screens)
@@ -56,17 +56,15 @@ def send_segments(lcd: LcdCommRevC, native: np.ndarray, segs) -> int:
         raw += int(y * h + x0).to_bytes(3, "big")
         raw += int(x1 - x0).to_bytes(2, "big")
         raw += native[y, x0:x1, ::-1].tobytes()
-    size = int(len(raw) + 2).to_bytes(3, "big")  # +2 for the trailing ef69
-    payload = bytearray(Command.UPDATE_BITMAP.value)
-    payload.extend(size)
-    payload.extend(b"\x00" * 3)
-    payload.extend(Count.Start.to_bytes(4, "big"))
-    if len(raw) > 250:
-        raw = bytearray(b"\x00").join(chunked(bytes(raw), 249))
-    raw += b"\xef\x69"
+    hdr, body = frame_update(bytes(raw), Count.Start)
     with lcd.update_queue_mutex:
-        lcd._send_command(Command.SEND_PAYLOAD, payload=payload)
-        lcd._send_command(Command.SEND_PAYLOAD, payload=raw)
+        lcd._send_command(Command.SEND_PAYLOAD, payload=bytearray(hdr))
+        lcd._send_command(Command.SEND_PAYLOAD, payload=bytearray(body))
         lcd._send_command(Command.QUERY_STATUS, readsize=1024)
     Count.Start += 1
     return len(raw)
+
+
+def reset_count():
+    """Call after every full frame (DisplayPILImage): the device expects the update count to restart at 0."""
+    Count.Start = 0

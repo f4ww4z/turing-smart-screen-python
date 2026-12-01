@@ -15,7 +15,7 @@ from PIL import Image
 
 from library.lcd.lcd_comm import Orientation
 from library.lcd.lcd_comm_rev_c import LcdCommRevC
-from custom.rev_c_push import send_segments
+from custom.rev_c_push import reset_count, send_segments
 
 N = 20
 SIZE = 480
@@ -55,6 +55,7 @@ def main():
     print(f"FULL frame:     {N / dt:6.2f} fps  ({dt / N * 1000:.0f} ms/frame)")
 
     segs, npx = ring_segments()
+    reset_count()
     send_segments(lcd, frames[0], segs)  # warm-up
     t = time.perf_counter()
     for i in range(N):

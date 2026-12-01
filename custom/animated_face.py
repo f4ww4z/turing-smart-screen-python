@@ -224,7 +224,7 @@ def run_screen(fps: int, ring_step: int):
     from library.lcd.lcd_comm import Orientation
     from library.lcd.lcd_comm_rev_c import LcdCommRevC
     from library.log import logger
-    from custom.rev_c_push import diff_segments, send_segments, to_native
+    from custom.rev_c_push import diff_segments, reset_count, send_segments, to_native
 
     cfg = config.CONFIG_DATA
     disp = cfg["display"]
@@ -258,6 +258,7 @@ def run_screen(fps: int, ring_step: int):
     start = time.monotonic()
     frame = make_frame(0.0, 0)
     lcd.DisplayPILImage(Image.fromarray(frame))  # first frame: full push (also sets the diff reference)
+    reset_count()
     prev = to_native(frame, orientation)
 
     period = 1.0 / fps
@@ -281,6 +282,7 @@ def run_screen(fps: int, ring_step: int):
             segs = diff_segments(prev, native)
             if sum(e - s for _, s, e in segs) > 150_000:
                 lcd.DisplayPILImage(Image.fromarray(frame))
+                reset_count()
             else:
                 send_segments(lcd, native, segs)
             prev = native
