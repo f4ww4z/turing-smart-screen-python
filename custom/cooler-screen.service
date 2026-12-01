@@ -1,0 +1,13 @@
+[Unit]
+Description=ID-COOLING AIO LCD system monitor
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+WorkingDirectory=%h/GitHub/turing-smart-screen-python
+ExecStart=%h/GitHub/turing-smart-screen-python/.venv/bin/python custom/animated_face.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target
