@@ -54,40 +54,61 @@ def build_background() -> np.ndarray:
     return np.clip(bg, 0, 255).astype(np.uint8)
 
 
-def _strand_points(base, amps, ks, phis, ns, t, scale):
+def _strand_points(base, amps, ks, phis, ns, t, scale, period=RING_FRAMES):
     th = np.linspace(0, 2 * np.pi, 720, endpoint=True)
     r = np.full_like(th, base)
     for a, k, ph, n in zip(amps, ks, phis, ns):
-        r += a * np.sin(k * th + ph + 2 * np.pi * n * t / RING_FRAMES)
+        r += a * np.sin(k * th + ph + 2 * np.pi * n * t / period)
     c = CENTER * scale
     return [(c + rr * scale * np.cos(tt), c + rr * scale * np.sin(tt)) for rr, tt in zip(r, th)]
 
 
-def build_ring_frames(n_frames: int = RING_FRAMES) -> np.ndarray:
-    """Seamlessly looping flame ring, additive RGB. Returns n x H x W x 3 uint8."""
-    rng = np.random.default_rng(7)
+def _strand_params(lively: bool):
+    """Per-strand (base radius, amplitudes, lobe counts, phases, integer cycles per loop).
+    lively=False reproduces the original slow 48-frame ring; lively=True is the faster, larger flame motion
+    used for the video (integer cycles per loop keep the loop seamless)."""
+    rng = np.random.default_rng(7 if not lively else 11)
     params = []
     for _color, off, _w in STRANDS:
-        ks = rng.choice([2, 3, 4, 5, 6, 7], size=3, replace=False)
-        amps = [rng.uniform(3.0, 8.0) / (1 + 0.12 * k) for k in ks]
-        phis = rng.uniform(0, 2 * np.pi, 3)
-        ns = [int(rng.choice([-3, -2, -1, 1, 2, 3])) for _ in ks]  # integer cycles per loop -> seamless
+        if not lively:
+            ks = rng.choice([2, 3, 4, 5, 6, 7], size=3, replace=False)
+            amps = [rng.uniform(3.0, 8.0) / (1 + 0.12 * k) for k in ks]
+            phis = rng.uniform(0, 2 * np.pi, 3)
+            ns = [int(rng.choice([-3, -2, -1, 1, 2, 3])) for _ in ks]
+        else:
+            ks = list(rng.choice([2, 3, 4, 5, 6, 7], size=3, replace=False)) + [int(rng.choice([9, 11, 13]))]
+            amps = [rng.uniform(4.5, 9.0) / (1 + 0.1 * k) for k in ks[:3]] + [rng.uniform(1.2, 2.4)]
+            phis = rng.uniform(0, 2 * np.pi, 4)
+            ns = [int(rng.choice([-1, 1]) * rng.integers(3, 8)) for _ in ks[:3]] + [int(rng.choice([-1, 1]) * rng.integers(10, 21))]
         params.append((R0 + off, amps, ks, phis, ns))
+    return params
 
-    frames = np.empty((n_frames, SIZE, SIZE, 3), np.uint8)
+
+def render_ring_frame(f: int, params, period: int = RING_FRAMES) -> np.ndarray:
+    """One additive RGB ring frame (HxWx3 uint8) for loop position f of `period` frames."""
+    layer = Image.new("RGB", (SIZE * SS, SIZE * SS), (0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    for (color, _off, w), (base, amps, ks, phis, ns) in zip(STRANDS, params):
+        pts = _strand_points(base, amps, ks, phis, ns, f, SS, period)
+        draw.line(pts, fill=color, width=max(1, round(w * SS)), joint="curve")
+    sharp = layer.resize((SIZE, SIZE), Image.LANCZOS)
+    glow = sharp.filter(ImageFilter.GaussianBlur(5))
+    wide = sharp.filter(ImageFilter.GaussianBlur(1.0))
+    out = (np.asarray(sharp, np.float32) * 0.85 + np.asarray(wide, np.float32) * 0.5
+           + np.asarray(glow, np.float32) * 2.2)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def iter_ring_frames(n_frames: int, lively: bool = True):
+    """Yield n_frames seamlessly looping ring frames one by one (low memory)."""
+    params = _strand_params(lively)
     for f in range(n_frames):
-        layer = Image.new("RGB", (SIZE * SS, SIZE * SS), (0, 0, 0))
-        draw = ImageDraw.Draw(layer)
-        for (color, _off, w), (base, amps, ks, phis, ns) in zip(STRANDS, params):
-            pts = _strand_points(base, amps, ks, phis, ns, f, SS)
-            draw.line(pts, fill=color, width=max(1, round(w * SS)), joint="curve")
-        sharp = layer.resize((SIZE, SIZE), Image.LANCZOS)
-        glow = sharp.filter(ImageFilter.GaussianBlur(5))
-        wide = sharp.filter(ImageFilter.GaussianBlur(1.0))
-        out = (np.asarray(sharp, np.float32) * 0.85 + np.asarray(wide, np.float32) * 0.5
-               + np.asarray(glow, np.float32) * 2.2)
-        frames[f] = np.clip(out, 0, 255).astype(np.uint8)
-    return frames
+        yield render_ring_frame(f, params, n_frames)
+
+
+def build_ring_frames(n_frames: int = RING_FRAMES) -> np.ndarray:
+    """Seamlessly looping flame ring, additive RGB. Returns n x H x W x 3 uint8."""
+    return np.stack(list(iter_ring_frames(n_frames, lively=False)))
 
 
 def load_assets(rebuild: bool = False):
