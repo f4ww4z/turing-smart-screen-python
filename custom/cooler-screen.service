@@ -5,7 +5,7 @@ PartOf=graphical-session.target
 
 [Service]
 WorkingDirectory=%h/GitHub/turing-smart-screen-python
-ExecStart=%h/GitHub/turing-smart-screen-python/.venv/bin/python custom/animated_face.py
+ExecStart=%h/GitHub/turing-smart-screen-python/.venv/bin/python custom/video_face.py
 Restart=on-failure
 RestartSec=10
 
