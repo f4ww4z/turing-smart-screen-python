@@ -16,6 +16,11 @@ Look based on theme 26. The rest of the project (including `library/`) is untouc
 - Legacy raw-frame streaming path (froze the device, kept for reference): `animated_face.py`, `rev_c_push.py`,
   `bench_rev_c.py`
 
+## Bar colours
+Each bar is coloured by its own value, with solid bands and smooth blends (constants at the top of `video_face.py`):
+0-50 % light blue, 50-65 % blend to yellow, 65-80 % solid yellow, 80-95 % blend to red, 95-100 % solid red.
+Tweak `BLUE_UNTIL`, `YELLOW_FROM`, `YELLOW_UNTIL`, `RED_FROM` and `LOW_COLOR` / `MID_COLOR` / `HIGH_COLOR`.
+
 ## Usage
     .venv/bin/python custom/video_face.py              # config.yaml: COM_PORT, BRIGHTNESS, DISPLAY_REVERSE,
                                                        # RESET_ON_STARTUP (soft reset only; THEME/REVISION ignored)

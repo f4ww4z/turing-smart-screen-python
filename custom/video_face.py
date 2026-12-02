@@ -36,6 +36,17 @@ REMOTE_PREFIX = "cooler_face_"
 STATS_PERIOD = 60.0
 
 
+# Bar colours by value (%): solid LOW_COLOR up to BLUE_UNTIL, blend to MID_COLOR until YELLOW_FROM, solid MID_COLOR
+# until YELLOW_UNTIL, blend to HIGH_COLOR until RED_FROM, solid HIGH_COLOR above.
+LOW_COLOR = (25, 160, 230)  # light blue
+MID_COLOR = (255, 215, 40)  # yellow
+HIGH_COLOR = (255, 50, 40)  # red
+BLUE_UNTIL = 50
+YELLOW_FROM = 65
+YELLOW_UNTIL = 80
+RED_FROM = 95
+
+
 def _text_layer(size, x, cy, text, font, color, anchor):
     """Anti-aliased text as straight-alpha RGBA (colour stays pure, only alpha carries the edge). The ink box is
     centred vertically on cy (anchor 'l' or 'r' sets the horizontal side)."""
@@ -48,10 +59,6 @@ def _text_layer(size, x, cy, text, font, color, anchor):
     return layer
 
 
-# Bar colour stops (value %, RGB): light blue up to 40 %, yellow at ~68 %, red at 100 %, linear in between.
-BAR_STOPS = [(0, (25, 160, 230)), (40, (25, 160, 230)), (68, (255, 215, 40)), (100, (255, 50, 40))]
-
-
 class UiLayer:
     """Upright 480x480 straight-alpha RGBA overlay: labels, bar history, %, directly over the video (no backing)."""
 
@@ -61,12 +68,19 @@ class UiLayer:
 
     @staticmethod
     def _bar_color(v):
-        v = min(max(v, 0.0), 100.0)
-        for (v0, c0), (v1, c1) in zip(BAR_STOPS, BAR_STOPS[1:]):
-            if v <= v1:
-                f = (v - v0) / (v1 - v0)
-                return tuple(int(round(a + (b - a) * f)) for a, b in zip(c0, c1))
-        return BAR_STOPS[-1][1]
+        def mix(c0, c1, v0, v1):
+            f = (v - v0) / (v1 - v0)
+            return tuple(int(round(a + (b - a) * f)) for a, b in zip(c0, c1))
+
+        if v <= BLUE_UNTIL:
+            return LOW_COLOR
+        if v < YELLOW_FROM:
+            return mix(LOW_COLOR, MID_COLOR, BLUE_UNTIL, YELLOW_FROM)
+        if v <= YELLOW_UNTIL:
+            return MID_COLOR
+        if v < RED_FROM:
+            return mix(MID_COLOR, HIGH_COLOR, YELLOW_UNTIL, RED_FROM)
+        return HIGH_COLOR
 
     def render(self, histories) -> np.ndarray:
         im = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
