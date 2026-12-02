@@ -27,50 +27,49 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from custom.animated_face import BAR_GAP, BAR_H, BAR_W, BARS_X, FONT_BOLD, FONT_REG, LABEL_X, N_BARS, PCT_RIGHT, ROWS, \
-    SAMPLE_PERIOD, Sampler, fake_histories
+    SAMPLE_PERIOD, Sampler
 from custom.make_face_video import FPS, LOOP_FRAMES, ensure_video, iter_loop_frames
 from custom.rev_c_video import SIZE, RevCVideo, parse_status, to_native
 
 REMOTE_DIR = "/root/video/"
 REMOTE_PREFIX = "cooler_face_"
 STATS_PERIOD = 60.0
-ROW_BOX = (58, 422, 34)  # backing: x0, x1, half height around the row centre
 
 
-def _text_layer(size, xy, text, font, color, anchor):
-    """Anti-aliased text as straight-alpha RGBA (colour stays pure, only alpha carries the edge)."""
+def _text_layer(size, x, cy, text, font, color, anchor):
+    """Anti-aliased text as straight-alpha RGBA (colour stays pure, only alpha carries the edge). The ink box is
+    centred vertically on cy (anchor 'l' or 'r' sets the horizontal side)."""
+    l, t, r, b = font.getbbox(text, anchor="l" + "s")
+    y = cy - (t + b) / 2  # baseline such that the ink centre sits on cy
     mask = Image.new("L", size, 0)
-    ImageDraw.Draw(mask).text(xy, text, font=font, fill=255, anchor=anchor)
+    ImageDraw.Draw(mask).text((x, y), text, font=font, fill=255, anchor=anchor + "s")
     layer = Image.new("RGBA", size, color + (0,))
     layer.putalpha(mask)
     return layer
 
 
+# Bar colour stops (value %, RGB): light blue up to 40 %, yellow at ~68 %, red at 100 %, linear in between.
+BAR_STOPS = [(0, (25, 160, 230)), (40, (25, 160, 230)), (68, (255, 215, 40)), (100, (255, 50, 40))]
+
+
 class UiLayer:
-    """Upright 480x480 straight-alpha RGBA overlay: dark translucent row backing, labels, bar history, %."""
+    """Upright 480x480 straight-alpha RGBA overlay: labels, bar history, %, directly over the video (no backing)."""
 
     def __init__(self):
         self.f_label = ImageFont.truetype(FONT_REG, 26)
         self.f_pct = ImageFont.truetype(FONT_BOLD, 30)
-        self._backing = self._make_backing()
 
     @staticmethod
     def _bar_color(v):
-        lo = np.array([25, 160, 230], np.float32)
-        hi = np.array([200, 245, 255], np.float32)
-        return tuple(int(c) for c in lo + (hi - lo) * (v / 100.0) ** 1.5)
-
-    @staticmethod
-    def _make_backing():
-        im = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        x0, x1, hh = ROW_BOX
-        for _label, cy in ROWS:
-            d.rounded_rectangle([x0, cy - hh, x1, cy + hh], 14, fill=(3, 6, 24, 144))
-        return im
+        v = min(max(v, 0.0), 100.0)
+        for (v0, c0), (v1, c1) in zip(BAR_STOPS, BAR_STOPS[1:]):
+            if v <= v1:
+                f = (v - v0) / (v1 - v0)
+                return tuple(int(round(a + (b - a) * f)) for a, b in zip(c0, c1))
+        return BAR_STOPS[-1][1]
 
     def render(self, histories) -> np.ndarray:
-        im = self._backing.copy()
+        im = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
         d = ImageDraw.Draw(im)
         text = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
         for (label, cy), hist in zip(ROWS, histories):
@@ -79,11 +78,12 @@ class UiLayer:
             for k, v in enumerate(vals):
                 x = BARS_X + k * (BAR_W + BAR_GAP)
                 bh = max(2, round(BAR_H * min(max(v, 0), 100) / 100))
-                d.rectangle([x, cy + BAR_H // 2 - bh, x + BAR_W - 1, cy + BAR_H // 2], fill=self._bar_color(v) + (255,))
-            text = Image.alpha_composite(text, _text_layer((SIZE, SIZE), (LABEL_X, cy), label, self.f_label,
-                                                           (170, 200, 225), "lm"))
-            text = Image.alpha_composite(text, _text_layer((SIZE, SIZE), (PCT_RIGHT, cy), f"{round(vals[-1])}%",
-                                                           self.f_pct, (235, 245, 255), "rm"))
+                top = cy - bh // 2  # symmetric around the row's centre line
+                d.rectangle([x, top, x + BAR_W - 1, top + bh - 1], fill=self._bar_color(v) + (255,))
+            text = Image.alpha_composite(text, _text_layer((SIZE, SIZE), LABEL_X, cy, label, self.f_label,
+                                                           (170, 200, 225), "l"))
+            text = Image.alpha_composite(text, _text_layer((SIZE, SIZE), PCT_RIGHT, cy, f"{round(vals[-1])}%",
+                                                           self.f_pct, (255, 255, 255), "r"))
         return np.asarray(Image.alpha_composite(im, text))
 
 
@@ -92,13 +92,27 @@ def blend(frame_rgb: np.ndarray, rgba: np.ndarray) -> np.ndarray:
     return (frame_rgb * (1 - a) + rgba[..., :3] * a).astype(np.uint8)
 
 
+def sweep_histories(t, seconds):
+    """Preview-only fake load: each row's newest value ramps 0 -> 100 % (rows with different curves) and the
+    history holds the earlier part of the ramp, so every bar colour shows."""
+    out = []
+    for r in range(len(ROWS)):
+        hist = []
+        for j in range(N_BARS):
+            tt = t - (N_BARS - 1 - j) * SAMPLE_PERIOD
+            u = (tt + N_BARS * SAMPLE_PERIOD) / (N_BARS * SAMPLE_PERIOD + seconds)  # history is part of the ramp
+            hist.append(100 * min(max(u, 0.0), 1.0) ** (1.0 + 0.4 * r))
+        out.append(hist)
+    return out
+
+
 def preview(path: str, seconds: float = 3.0):
     ui = UiLayer()
     frames = []
     for i, fr in enumerate(iter_loop_frames()):
         if i >= int(seconds * FPS):
             break
-        hist, _ = fake_histories(i / FPS)
+        hist = sweep_histories(i / FPS, seconds)
         frames.append(blend(fr, ui.render(hist)))
     if path.endswith(".mp4"):
         from custom.make_face_video import encode

@@ -27,7 +27,7 @@ from custom.assets import CACHE_DIR, CENTER, SIZE, build_background, iter_ring_f
 
 FPS = 30
 LOOP_FRAMES = 240
-VIDEO_VERSION = 1
+VIDEO_VERSION = 2
 N_SPARKLES = 40
 CRF = 25  # the device storage under /root/video/ holds only ~1.2 MB: bigger uploads are silently truncated
 
@@ -40,7 +40,7 @@ class LoopSparkles:
         rng = np.random.default_rng(seed)
         self.m = rng.integers(2, 6, n)  # twinkles per loop -> period 1.6 .. 4 s
         self.phase = rng.uniform(0, 1, n)
-        self.peak = rng.uniform(0.35, 0.8, n)
+        self.peak = rng.uniform(0.5, 0.95, n)
         self.pos = []
         for m in self.m:
             r = np.sqrt(rng.uniform(0.02, 1.0, m)) * 205
@@ -48,9 +48,9 @@ class LoopSparkles:
             xs = (CENTER + r * np.cos(a)).astype(int)
             ys = (CENTER + r * np.sin(a)).astype(int)
             self.pos.append(list(zip(xs.tolist(), ys.tolist())))
-        yy, xx = np.mgrid[-3:4, -3:4]
+        yy, xx = np.mgrid[-4:5, -4:5]
         d2 = xx ** 2 + yy ** 2
-        self.sprite = np.clip(np.exp(-d2 / 3.5) * 0.35 + (d2 <= 1) * 1.0, 0, 1).astype(np.float32)
+        self.sprite = np.clip(np.exp(-d2 / 6.0) * 0.5 + (d2 <= 1) * 1.0, 0, 1).astype(np.float32)
         self.color = np.array([150, 205, 255], np.float32)
 
     def draw(self, frame: np.ndarray, f: int):
@@ -63,7 +63,7 @@ class LoopSparkles:
             if b < 0.02:
                 continue
             x, y = self.pos[i][cyc % self.m[i]]
-            frame[y - 3:y + 4, x - 3:x + 4] += (self.sprite[..., None] * self.color * b).astype(np.int16)
+            frame[y - 4:y + 5, x - 4:x + 5] += (self.sprite[..., None] * self.color * b).astype(np.int16)
 
 
 def iter_loop_frames():
