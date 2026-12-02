@@ -1,5 +1,8 @@
 # Custom face for the rev C 2.1" round screen
 
+## Preview
+![Preview of the video face (rendered from code with fake load)](../res/docs/custom-video-face.gif)
+
 Not a theme: a standalone script for the Turing / ID-COOLING rev C 480x480 screen (ROM 89). The animated background
 (flame ring + sparkles) is a **video stored on the screen and decoded by the screen itself**; the host only draws the
 CPU / GPU / RAM rows (labels, scrolling bar history, %) as small incremental video-overlay updates every 0.5 s.
